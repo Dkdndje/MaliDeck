@@ -226,25 +226,36 @@ if [ -n "${BL_VK_DRIVER:-}" ]; then
   unset bl_icd_lib
 fi
 # Mali GPU check and environment tuning
-if [ "${BL_GPU_FAMILY:-}" = mali ] && [ -z "${BL_INSIDE:-}" ]; then
-  /usr/local/bin/droiddeck-mali-check || exit 78
+if [ "${BL_GPU_FAMILY:-}" = mali ] && [ -z "${BL_INSIDE:-}" ] && [ "${BL_VKBRIDGE:-0}" != 1 ] && [ "${BL_VENUS:-0}" != 1 ] && [ -n "${BL_VK_DRIVER:-}" ]; then
+  if grep -qE 'libvulkan_(droiddeck_mali|panfrost)' "$(dirname "$BL_VK_DRIVER")/meta.json" 2>/dev/null; then
+    /usr/local/bin/droiddeck-mali-check || exit 78
+  fi
 fi
 
 if [ "${BL_GPU_FAMILY:-}" = mali ]; then
-  echo "== mali: configuring PanVK environment settings"
-  export PANVK_KBASE_GPU_SEMAPHORE_WAITS=${PANVK_KBASE_GPU_SEMAPHORE_WAITS:-0}
-  export PANVK_KBASE_DRI3=${PANVK_KBASE_DRI3:-1}
-  export PAN_MESA_DEBUG=${PAN_MESA_DEBUG:-sink_sync}
+  echo "== mali: configuring performance and shader cache environment"
+  _bl_cache_base="${XDG_CACHE_HOME:-$HOME/.cache}"
+  mkdir -p "$_bl_cache_base/mesa_shader_cache" "$_bl_cache_base/dxvk_state_cache" "$_bl_cache_base/vkd3d_cache" 2>/dev/null || :
+  export MESA_SHADER_CACHE_DIR="$_bl_cache_base/mesa_shader_cache"
+  export MESA_GLSL_CACHE_DIR="$_bl_cache_base/mesa_shader_cache"
+  export DXVK_STATE_CACHE_DIR="$_bl_cache_base/dxvk_state_cache"
+  export VKD3D_CACHE_PATH="$_bl_cache_base/vkd3d_cache"
   export MESA_DISK_CACHE_SINGLE_FILE=1
   export MESA_SHADER_CACHE_MAX_SIZE=2G
   export DXVK_STATE_CACHE=1
   export DXVK_ASYNC=${DXVK_ASYNC:-1}
   export vblank_mode=0
-  case "${BL_MALI_GAMESCOPE_WSI:-0}" in
-    1) echo "== mali games: gamescope WSI layer ON" ;;
-    *) export DISABLE_GAMESCOPE_WSI=1
-       echo "== mali games: gamescope WSI layer bypassed (games present via X11 DRI3)" ;;
-  esac
+  unset _bl_cache_base
+  if [ "${BL_VKBRIDGE:-0}" != 1 ] && [ "${BL_VENUS:-0}" != 1 ]; then
+    export PANVK_KBASE_GPU_SEMAPHORE_WAITS=${PANVK_KBASE_GPU_SEMAPHORE_WAITS:-0}
+    export PANVK_KBASE_DRI3=${PANVK_KBASE_DRI3:-1}
+    export PAN_MESA_DEBUG=${PAN_MESA_DEBUG:-sink_sync}
+    case "${BL_MALI_GAMESCOPE_WSI:-0}" in
+      1) echo "== mali games: gamescope WSI layer ON" ;;
+      *) export DISABLE_GAMESCOPE_WSI=1
+         echo "== mali games: gamescope WSI layer bypassed (games present via X11 DRI3)" ;;
+    esac
+  fi
 fi
 
 # Launch MaliDeck 30 FPS Dynamic Governor
@@ -388,7 +399,6 @@ if [ "${BL_GAME_LOGS:-0}" = 1 ] && [ -z "${BL_INSIDE:-}" ] && [ -n "${BL_DEBUG_D
       fi
     } > "$BL_DEBUG_DIR/vulkan-summary.txt" 2>&1
   ) &
-fi
 fi
 export GAMESCOPE_FORCE_VULKAN_REALTIME=${BL_GAMESCOPE_REALTIME:-0}
 

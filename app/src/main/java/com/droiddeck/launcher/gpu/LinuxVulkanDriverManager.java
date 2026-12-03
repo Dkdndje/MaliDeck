@@ -70,7 +70,15 @@ public class LinuxVulkanDriverManager {
     public boolean isInstalled(String id) {
         if (id == null || id.isEmpty() || id.contains("/") || id.contains("..")) return false;
         File dir = getDriverDir(id);
-        if (!new File(dir, LIB_NAME).isFile() || !new File(dir, ICD_NAME).isFile()) return false;
+        if (!new File(dir, ICD_NAME).isFile()) return false;
+        boolean hasLib = false;
+        for (String name : STORED_NAMES) {
+            if (new File(dir, name).isFile()) {
+                hasLib = true;
+                break;
+            }
+        }
+        if (!hasLib) return false;
         JSONObject meta = readMeta(id);
         if (meta == null) return true;
         if (DriverArchivePolicy.requiresBackend(meta.optString("sourceLibraryName", ""))
@@ -173,7 +181,7 @@ public class LinuxVulkanDriverManager {
                         throw new IOException("driver archive entry exceeds size limit");
                     if (DriverArchivePolicy.isMainLibrary(base)) {
                         if (soName != null) throw new IllegalArgumentException("driver zip must contain exactly one main Vulkan library");
-                        unpacked += copyBounded(zis, new File(tmpDir, LIB_NAME), DriverArchivePolicy.MAX_LIBRARY_BYTES);
+                        unpacked += copyBounded(zis, new File(tmpDir, storedName(base)), DriverArchivePolicy.MAX_LIBRARY_BYTES);
                         soName = base;
                     } else if (DriverArchivePolicy.isBackendLibrary(base)) {
                         if (backendSeen) throw new IllegalArgumentException("duplicate PanVK backend in driver zip");
@@ -186,7 +194,6 @@ public class LinuxVulkanDriverManager {
                             throw new IllegalArgumentException("duplicate runtime library in driver zip: " + base);
                         runtimeSeen.add(base);
                         unpacked += copyBounded(zis, new File(tmpDir, base), DriverArchivePolicy.MAX_RUNTIME_LIBRARY_BYTES);
-                    }
                     } else if (base.equals(META_NAME)) {
                         try {
                             zipMeta = new JSONObject(new String(readAllBounded(zis, DriverArchivePolicy.MAX_META_BYTES), StandardCharsets.UTF_8));
@@ -273,7 +280,7 @@ public class LinuxVulkanDriverManager {
             JSONObject icd = new JSONObject();
             icd.put("file_format_version", "1.0.0");
             JSONObject icdBody = new JSONObject();
-            icdBody.put("library_path", new File(dir, LIB_NAME).getAbsolutePath());
+            icdBody.put("library_path", new File(dir, stored).getAbsolutePath());
             String apiVersion = DriverArchivePolicy.apiVersion(zipMeta != null ? zipMeta.optString("vulkanApiVersion", "") : "");
             icdBody.put("api_version", apiVersion);
             icd.put("ICD", icdBody);
@@ -287,6 +294,7 @@ public class LinuxVulkanDriverManager {
             meta.put("libc", "glibc");
             meta.put("minGlibc", minGlibc);
             meta.put("sourceLibraryName", soName);
+            meta.put("libraryName", stored);
             meta.put("vulkanApiVersion", apiVersion);
             // What the driver draws on: "software" is lavapipe on the CPU, everything else is a
             // GPU driver. GpuSafety looks for "software" here and never picks a GPU driver on its

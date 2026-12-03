@@ -102,10 +102,12 @@ jobs:
           mkdir -p kit_build/licenses
           curl -fsSL -o kit_build/libpanvk_backend.so \
             https://github.com/zenithblue-oss/panvk-kbase-android/releases/download/panvk-kbase-v26.3.1/libvulkan_panfrost-glibc-aarch64.so
+          echo "063bcf0cacd6605458f01530e7fc4f4de43cda7d7a995d9518e1a6e38f5d0db6  kit_build/libpanvk_backend.so" | sha256sum -c -
           
           curl -fsSL -o beta_kit.zip \
             https://github.com/Dkdndje/MaliDeck/releases/download/Beta/DroidDeck-Mali-CSF-PanVK-kbase-universal.zip
           unzip -p beta_kit.zip libvulkan_droiddeck_mali.so > kit_build/libvulkan_droiddeck_mali.so
+          echo "250e2663e904ad7ef87095660cb1bb656a63a09f0e77298044824c5b0fb23b83  kit_build/libvulkan_droiddeck_mali.so" | sha256sum -c -
           unzip -p beta_kit.zip licenses/LICENSE.adapter > kit_build/licenses/LICENSE.adapter
           unzip -p beta_kit.zip licenses/NOTICE.txt > kit_build/licenses/NOTICE.txt
           cp kit_build/licenses/NOTICE.txt kit_build/NOTICE.txt
@@ -113,16 +115,21 @@ jobs:
           cat << 'META' > kit_build/meta.json
           {
             "schemaVersion": 1,
-            "kind": "vulkan",
-            "name": "DroidDeck Mali PanVK (PanVK-kbase v26.3.1 + universal adapter)",
-            "description": "PanVK-kbase v26.3.1 (Mesa 26.3.0-devel build 122i, Vulkan 1.4.363) + universal Mali ICD adapter for MaliDeck. Supports CSF (v10-v14) & JM (v6/v7/v9).",
-            "driverVersion": "Adapter 0.2.0 (universal Mali) / PanVK-kbase v26.3.1 (Mesa 26.3.0-devel, build 122i)",
-            "gpu": "Mali CSF v10-v14 (G615/G925/G720/G715/G610) & JM v6/v7/v9 (G52/G57/G77/G78)",
+            "kind": "linux-vulkan-icd",
+            "name": "MaliDeck Mali PanVK-kbase v26.3.1 (universal)",
+            "driverVersion": "Adapter 0.2.0 / PanVK-kbase v26.3.1 (build 122i) / Mesa 26.3.0-devel",
             "minGlibc": "2.38",
-            "libraryName": "libvulkan_droiddeck_mali.so",
-            "adapterBinarySha256": "250e2663e904ad7ef87095660cb1bb656a63a09f0e77298044824c5b0fb23b83",
-            "panvkBinarySha256": "063bcf0cacd6605458f01530e7fc4f4de43cda7d7a995d9518e1a6e38f5d0db6",
-            "note": "PanVK-kbase v26.3.1 glibc backend with universal Mali adapter. Verified on Mali-G615 and compatible CSF/JM Mali GPUs."
+            "libc": "glibc",
+            "vulkanApiVersion": "1.4.363",
+            "gpuVendor": "mali",
+            "gpu": "Mali CSF v10-v14 & JM v6/v7/v9 (G615, G720, G925, G57, G77)",
+            "kernelInterface": "mali_kbase",
+            "backendLibraryName": "libpanvk_backend.so",
+            "upstreamRelease": "panvk-kbase-v26.3.1",
+            "upstreamLibrary": "libvulkan_panfrost-glibc-aarch64.so",
+            "upstreamSha256": "063bcf0cacd6605458f01530e7fc4f4de43cda7d7a995d9518e1a6e38f5d0db6",
+            "adapterSource": "tools/mali-driver/src/droiddeck_mali_icd.c",
+            "adapterSha256": "250e2663e904ad7ef87095660cb1bb656a63a09f0e77298044824c5b0fb23b83"
           }
           META
           
@@ -165,7 +172,7 @@ jobs:
             - `vblank_mode=0`
           - **Adaptive Performance Engine & Diagnostics:** Dynamic governor scaling, thermal throttling detection, frame generation safety checks, and one-tap GPU diagnostics.
 
-          See [SOURCE.md](SOURCE.md) and [CREDITS.md](CREDITS.md) for provenance and upstream attribution.
+          See [SOURCE.md](https://github.com/Dkdndje/MaliDeck/blob/main/SOURCE.md) and [CREDITS.md](https://github.com/Dkdndje/MaliDeck/blob/main/CREDITS.md) for provenance and upstream attribution.
           BODY
           
           gh release create "$TAG" out/MaliDeck-v0.7.0-mali-1.0.0.apk out/MaliDeck-PanVK-Universal-v0.2.0.zip out/SHA256SUMS.txt \
