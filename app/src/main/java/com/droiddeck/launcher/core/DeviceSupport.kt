@@ -26,11 +26,18 @@ object DeviceSupport {
         bridgeUsable() && !com.droiddeck.launcher.session.VenusComponent.wanted(context) &&
             com.droiddeck.launcher.session.SessionPrefs.vkBridge(context)
 
+    /** Detection for ARM Mali GPUs (including CSF Mali-G720, Mali-G615, Valhall, Bifrost). */
+    @JvmStatic
     fun mali(): Boolean = isMali
 
     private val isMali by lazy {
-        !adreno() && (File("/dev/mali0").exists() ||
-            com.droiddeck.launcher.gpu.GpuInfo.detect().family.name.startsWith("MALI"))
+        !adreno() && (
+            File("/dev/mali0").exists() ||
+            File("/sys/class/misc/mali0").exists() ||
+            File("/vendor/lib64/hw/vulkan.mali.so").exists() ||
+            File("/vendor/lib64/egl/libGLES_mali.so").exists() ||
+            com.droiddeck.launcher.gpu.GpuInfo.detect().family.name.startsWith("MALI")
+        )
     }
 
     fun bridgeUsable(): Boolean = !adreno() && !SystemVulkanDriver.isAvailable() && File("/dev/mali0").exists()
@@ -45,13 +52,6 @@ object DeviceSupport {
 
     fun canDraw(context: Context): Boolean = graphicsAvailable() || openDriverActive(context) || vkBridge(context) ||
         com.droiddeck.launcher.session.VenusComponent.wanted(context)
-
-    /** Detection for ARM Mali GPUs (including CSF Mali-G720, Mali-G615, Valhall, Bifrost). */
-    @JvmStatic
-    fun mali(): Boolean = !adreno() && (
-        File("/dev/mali0").exists() || File("/sys/class/misc/mali0").exists() ||
-        File("/vendor/lib64/hw/vulkan.mali.so").exists() ||
-        File("/vendor/lib64/egl/libGLES_mali.so").exists())
 
     /** MaliDeck allows both Adreno and Mali devices. */
     fun canTry(): Boolean = adreno() || mali()
