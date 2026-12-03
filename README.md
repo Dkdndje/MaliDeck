@@ -10,10 +10,12 @@
 
 | Package / File | Target / Description | SHA-256 |
 |---|---|---|
-| [`MaliDeck-PanVK-Universal-v0.2.0.zip`](https://github.com/Dkdndje/MaliDeck/releases/download/v0.7.0-mali-1.0.0/MaliDeck-PanVK-Universal-v0.2.0.zip) | **v0.2.0 Universal Driver:** Upgraded PanVK-kbase v26.3.1 (Mesa 26.3.0-devel build 122i) + D3D12 support + Universal Mali Adapter | `11cb0e185f127da7f21f5b88d04b0e468759f050e023466f7389f0867d97d44d` |
-| [`MaliDeck-v0.6.0-mali-1.0.0.apk`](https://github.com/Dkdndje/MaliDeck/releases/download/v0.6.0-mali-1.0.0/MaliDeck-v0.6.0-mali-1.0.0.apk) | MaliDeck v0.6.0 launcher APK (Standalone) | `3b3ce1ed23e3335773e4aade4a7d881e50d3d060e25a2cc6f01d1479fe38d745` |
+| [`MaliDeck-v0.7.0-mali-1.0.0.apk`](https://github.com/Dkdndje/MaliDeck/releases/download/v0.7.0-mali-1.0.0/MaliDeck-v0.7.0-mali-1.0.0.apk) | **v0.7.0-mali-1.0.0:** MaliDeck launcher APK (DroidDeck 0.7.0 base, Mali-exclusive, Adreno Turnip stripped) | `f67adcb7a03defb0a86a0b71d123e2ec6bf7a9b99095b2b228a4e996faa2cac5` |
+| [`MaliDeck-PanVK-Universal-v0.2.0.zip`](https://github.com/Dkdndje/MaliDeck/releases/download/v0.7.0-mali-1.0.0/MaliDeck-PanVK-Universal-v0.2.0.zip) | **v0.2.0 Universal Driver:** Upgraded PanVK-kbase v26.3.1 (Mesa 26.3.0-devel build 122i) + D3D12 support + Universal Mali Adapter | `a47260ac38f984cf91d28e1c69de56217963ef6c710011921cd212d206d9e65e` |
+| [`SHA256SUMS.txt`](https://github.com/Dkdndje/MaliDeck/releases/download/v0.7.0-mali-1.0.0/SHA256SUMS.txt) | SHA-256 checksums file for v0.7.0-mali-1.0.0 release | — |
+| [`MaliDeck-v0.6.0-mali-1.0.0.apk`](https://github.com/Dkdndje/MaliDeck/releases/download/v0.6.0-mali-1.0.0/MaliDeck-v0.6.0-mali-1.0.0.apk) | MaliDeck v0.6.0 launcher APK (Legacy) | `3b3ce1ed23e3335773e4aade4a7d881e50d3d060e25a2cc6f01d1479fe38d745` |
 | [`MaliDeck-PanVK-Universal-v0.1.0.zip`](https://github.com/Dkdndje/MaliDeck/releases/download/v0.6.0-mali-1.0.0/MaliDeck-PanVK-Universal-v0.1.0.zip) | v0.1.0 Driver (Legacy PanVK-kbase RC3/RC4 backend) | `6ae65cff3567fe6e99c0a427e2a5eb8c72ec8e4734d3554e92488591595c3a79` |
-| [`SHA256SUMS.txt`](https://github.com/Dkdndje/MaliDeck/releases/download/v0.6.0-mali-1.0.0/SHA256SUMS.txt) | SHA-256 checksums file for v0.6.0 release | — |
+| [`SHA256SUMS.txt` (v0.6.0)](https://github.com/Dkdndje/MaliDeck/releases/download/v0.6.0-mali-1.0.0/SHA256SUMS.txt) | SHA-256 checksums file for v0.6.0 release | — |
 
 > [!IMPORTANT]
 > **Clean Installation Required:** MaliDeck uses the application ID `com.malideck.launcher`. It will not install as an update over previous `com.droiddeck.launcher` builds. Uninstall any previous DroidDeck build before installing MaliDeck.
@@ -45,7 +47,7 @@ We report hardware test status honestly. Do not assume compatibility without dev
 
 | Release / Build | Hardware Tested | Results & Observations | Status |
 |---|---|---|---|
-| **v0.7.0-mali-1.0.0** (Current 0.7.0 base) | *None* | Rebased on DroidDeck 0.7.0, stripped Adreno assets, integrated PanVK v26.3.1 driver kit. | **Untested on physical devices** |
+| **v0.7.0-mali-1.0.0** (Current 0.7.0 base) | *None* | Built and signed by GitHub Actions CI ([run 47132731411](https://github.com/Dkdndje/MaliDeck/actions/runs/47132731411)); rebased on DroidDeck 0.7.0, stripped Adreno Turnip assets, integrated PanVK v26.3.1 driver kit; no device test performed. | **Untested on physical devices** |
 | **v0.6.0-mali-1.0.0** (Historical 0.6.0) | *None* | Built and signed by GitHub Actions CI (structural verification only); no code audit or device test was performed. | Untested on physical devices |
 | **v0.4.0-beta.1** (Historical Beta) | Mali-G720 MC8 (POCO X8 Pro) | Steam client launched; 3D title ran at 720p ~20–30 FPS; NIS upscaler operational. Frame generation x2 crashed intermittently; x3/x4 caused crashes (`SIGSEGV` in `libGLES_mali.so` in 4 of 5 sessions). | Historical Reference ([docs/BETA-README.md](docs/BETA-README.md)) |
 | **Earlier Beta Builds** (jdmg28) | Mali-G615 MC6 (POCO X6 Pro) | Tested by jdmg28 on his initial fork builds. Not re-tested on v0.6.0/v0.7.0. | Upstream fork reference |
