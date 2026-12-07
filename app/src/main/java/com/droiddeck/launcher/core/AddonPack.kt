@@ -32,6 +32,10 @@ internal class AddonPack(
     val available: Boolean get() = sha256.isNotEmpty()
     private val tag get() = "pack-$name-${sha256.take(16)}"
     private val urls get() = listOfNotNull(
+        BuildConfig.MALIDECK_RELEASE_TAG.takeIf { it.isNotEmpty() }?.let {
+            "https://github.com/$MALIDECK_REPO/releases/download/$it/$name.tar.zst"
+        },
+        "https://github.com/$MALIDECK_REPO/releases/download/$tag/$name.tar.zst",
         "https://github.com/$REPO/releases/download/$tag/$name.tar.zst",
         BuildConfig.PR_NUMBER.takeIf { it > 0 }?.let { "https://github.com/$PR_REPO/releases/download/pr-$it/$tag.tar.zst" },
     )
@@ -129,6 +133,7 @@ internal class AddonPack(
 
     companion object {
         private const val TAG = "AddonPack"
+        private const val MALIDECK_REPO = "Dkdndje/MaliDeck"
         private const val REPO = "Droid-Deck/DroidDeck-Components"
         private const val PR_REPO = "Droid-Deck/DroidDeck-CI"
         const val COMPLETE = ".complete"

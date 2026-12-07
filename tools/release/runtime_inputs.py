@@ -30,8 +30,14 @@ SOURCE_PATHS = ['app/build.gradle', 'app/src/main/cpp/fakeinput_steam.cpp', 'app
                 'app/src/main/cpp/waylandcomp/src/headpose_shm.h',
                 'app/src/main/cpp/venc/venc_proto.h',
                 'app/src/main/cpp/waylandcomp/src/spatialpose_shm.h',
-                'app/src/main/cpp/adrenotools/src/hook/kgsl.h',
-                'app/src/main/assets/graphics_driver/adrenotools-turnip25.1.0.tzst']
+                'app/src/main/cpp/adrenotools/src/hook/kgsl.h']
+TURNIP_BASE = Path('app/src/main/assets/graphics_driver/adrenotools-turnip25.1.0.tzst')
+if (ROOT / TURNIP_BASE).is_file():
+    SOURCE_PATHS.append(str(TURNIP_BASE))
+
+
+def has_turnip(root=ROOT):
+    return (root / TURNIP_BASE).is_file()
 
 
 def digest(path):
@@ -63,18 +69,21 @@ def outputs(root):
     for library in ['libproot.so', 'libproot-loader.so', 'libdirectaudiorelay.so']:
         result['lib/arm64-v8a/' + library] = 'app/src/main/jniLibs/arm64-v8a/' + library
     result['assets/pulseaudio.tzst'] = 'app/build/prepared-assets/pulseaudio.tzst'
-    result['assets/graphics_driver/adrenotools-turnip25.1.0-quest1.tzst'] = \
-        'app/build/prepared-assets/graphics_driver/adrenotools-turnip25.1.0-quest1.tzst'
-    for name in ['turnip26.3.0-a6xx', 'turnip26.3.0-quest2']:
-        result[f'assets/graphics_driver/adrenotools-{name}.tzst'] = \
-            f'app/build/prepared-assets/graphics_driver/adrenotools-{name}.tzst'
+    if has_turnip(root):
+        result['assets/graphics_driver/adrenotools-turnip25.1.0-quest1.tzst'] = \
+            'app/build/prepared-assets/graphics_driver/adrenotools-turnip25.1.0-quest1.tzst'
+        for name in ['turnip26.3.0-a6xx', 'turnip26.3.0-quest2']:
+            result[f'assets/graphics_driver/adrenotools-{name}.tzst'] = \
+                f'app/build/prepared-assets/graphics_driver/adrenotools-{name}.tzst'
     return result
 
 
-def required():
-    paths = ['assets/graphics_driver/adrenotools-turnip25.1.0-quest1.tzst']
-    paths += [f'assets/graphics_driver/adrenotools-{name}.tzst'
-              for name in ['turnip26.3.0-a6xx', 'turnip26.3.0-quest2']]
+def required(root=ROOT):
+    paths = []
+    if has_turnip(root):
+        paths = ['assets/graphics_driver/adrenotools-turnip25.1.0-quest1.tzst']
+        paths += [f'assets/graphics_driver/adrenotools-{name}.tzst'
+                  for name in ['turnip26.3.0-a6xx', 'turnip26.3.0-quest2']]
     paths += ['assets/linuxfs/' + name for name in ['libfakeinput.so', 'libblsession.so',
              'libblfastpath.so', 'libssbs.so', 'usr/local/bin/droiddeck-clipboard',
              'usr/local/bin/droiddeck-gog-maintenance',
@@ -138,7 +147,7 @@ def record(root=ROOT):
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, target)
     paths = outputs(root)
-    missing = [name for name in required() if name not in paths or not (root / paths[name]).is_file()]
+    missing = [name for name in required(root) if name not in paths or not (root / paths[name]).is_file()]
     if missing:
         raise ValueError('Missing runtime inputs:\n' + '\n'.join(missing))
     verify_powervr(root)
@@ -179,7 +188,7 @@ def verify(root=ROOT, stale_sources_ok=False):
         changed = sorted(name for name in recorded.keys() | current.keys() if recorded.get(name) != current.get(name))
         print('Warning: reusing runtime assets prepared from other sources (run tools/build_local.sh if these matter):\n  '
               + '\n  '.join(changed[:20]) + ('\n  ...' if len(changed) > 20 else ''), file=sys.stderr)
-    for name in required():
+    for name in required(root):
         if name not in data['outputs']:
             raise ValueError('Runtime manifest missing ' + name)
     for name, output in data['outputs'].items():

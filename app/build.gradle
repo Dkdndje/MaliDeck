@@ -82,6 +82,7 @@ def buildBranch = providers.environmentVariable('GITHUB_HEAD_REF').getOrNull()?.
     ?: gitValue(['branch', '--show-current']) ?: ''
 def escapeJava = { String value -> value.replace('\\', '\\\\').replace('"', '\\"').replace('\n', ' ').replace('\r', ' ') }
 def ciBuild = providers.environmentVariable('GITHUB_ACTIONS').getOrNull() == 'true'
+def malideckReleaseTag = providers.environmentVariable('MALIDECK_RELEASE_TAG').getOrNull() ?: ''
 def releaseSigner = rootProject.file('keystore/release-signer.sha256').text.trim()
 def commitTime = (gitValue(['show', '-s', '--format=%ct', '--end-of-options', sourceCommit]) ?: '0').with { it.isLong() ? it : '0' }
 def desktopKde = rootProject.file('tools/desktop-kde/release.env').readLines()
@@ -131,9 +132,10 @@ android {
         applicationId "com.malideck.launcher"
         minSdkVersion 26
         targetSdkVersion 28
-        versionCode 18
+        versionCode 19
         versionName "0.7.0"
         buildConfigField "String", "BUILD_LABEL", "\"${escapedBuildLabel}\""
+        buildConfigField "String", "MALIDECK_RELEASE_TAG", "\"${escapeJava(malideckReleaseTag)}\""
         buildConfigField "String", "SOURCE_COMMIT", "\"${sourceCommit}\""
         buildConfigField "int", "PR_NUMBER", "${prNumber}"
         buildConfigField "String", "PR_TITLE", "\"${escapeJava(prTitle)}\""
@@ -308,6 +310,15 @@ if (!ciBuild) {
     }
     android.sourceSets.main.assets.srcDir(layout.buildDirectory.dir('localPackAssets'))
     tasks.named('preBuild').configure { dependsOn(stageLocalPacks) }
+} else {
+    // Bundle only the tiny core bootstrap packs (proot + directaudio, ~118 KB total) so
+    // runtime setup can never fail offline/due to external repo tag differences.
+    def stageCorePacks = tasks.register('stageCorePacks', Sync) {
+        from(layout.buildDirectory.dir('packs')) { include 'proot.tar.zst', 'directaudio.tar.zst' }
+        into(layout.buildDirectory.dir('corePackAssets/packs'))
+    }
+    android.sourceSets.main.assets.srcDir(layout.buildDirectory.dir('corePackAssets'))
+    tasks.named('preBuild').configure { dependsOn(stageCorePacks) }
 }
 
 def verifyRuntimeInputs = tasks.register('verifyRuntimeInputs') {

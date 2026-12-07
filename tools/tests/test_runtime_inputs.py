@@ -116,6 +116,13 @@ class RuntimeInputsTest(unittest.TestCase):
             runtime.verify(self.root)
 
     def test_missing_quest_driver_cannot_be_attested(self):
+        turnip = self.root / runtime.TURNIP_BASE
+        turnip.parent.mkdir(parents=True, exist_ok=True)
+        turnip.write_bytes(b'turnip base')
+        for name in ('turnip25.1.0-quest1', 'turnip26.3.0-a6xx', 'turnip26.3.0-quest2'):
+            p = self.root / f'app/build/prepared-assets/graphics_driver/adrenotools-{name}.tzst'
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(b'prepared runtime')
         (self.root / 'app/build/prepared-assets/graphics_driver/adrenotools-turnip25.1.0-quest1.tzst').unlink()
         with self.assertRaisesRegex(ValueError, 'quest1.tzst'):
             runtime.record(self.root)

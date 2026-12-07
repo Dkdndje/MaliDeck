@@ -4,22 +4,235 @@ run-name: Build and Release MaliDeck ${{ github.sha }}
 on:
   push:
     branches: [ main, mali ]
+    paths-ignore:
+      - '**/*.md'
+      - 'LICENSE'
+      - '.gitignore'
+      - 'docs/**'
+      - '.github/ISSUE_TEMPLATE/**'
   workflow_dispatch:
 
 permissions:
   contents: write
   actions: read
 
+env:
+  MALIDECK_TAG: v0.7.0-mali-1.0.1
+
 jobs:
+  source:
+    name: Pin source tree
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      tree-sha: ${{ steps.source.outputs.tree-sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          sparse-checkout: |
+            /*
+            !/docs/releases/media/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Record pinned source tree
+        id: source
+        run: echo "tree-sha=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+
+  xbox:
+    name: Xbox ARM64 backend
+    needs: source
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          sparse-checkout: |
+            /*
+            !/docs/releases/media/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Plan component identities
+        id: plan
+        run: python3 tools/components/prepare.py plan
+      - uses: actions/cache@v4
+        id: xbox-cache
+        with:
+          path: |
+            app/src/main/assets/linuxfs/usr/local/lib/droiddeck-xbox
+            app/build/xbox/xodus-droiddeck-source.tar.xz
+            app/build/xbox/runtime/*-source.tar.xz
+          key: xbox-v2-${{ steps.plan.outputs.xbox }}
+      - name: Build Xbox backend
+        if: steps.xbox-cache.outputs.cache-hit != 'true'
+        run: python3 tools/components/prepare.py xbox
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xbox-arm64
+          path: app/src/main/assets/linuxfs/usr/local/lib/droiddeck-xbox
+          retention-days: 7
+
+  components:
+    name: Prepare verified components
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          sparse-checkout: |
+            /*
+            !/docs/releases/media/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Resolve the pinned Android NDK
+        run: bash tools/ci/resolve-ndk.sh
+      - name: Check out MaliBridge
+        run: git submodule update --init external/MaliBridge
+      - name: Plan component identities
+        id: plan
+        run: python3 tools/components/prepare.py plan
+      - name: Cache remaining Linux runtime assets
+        id: preloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            app/src/main/assets/linuxfs
+            !app/src/main/assets/linuxfs/usr/local/lib/droiddeck-comet
+            !app/src/main/assets/linuxfs/usr/local/lib/droiddeck-xbox
+            !app/src/main/assets/linuxfs/i386/libblsession.so
+            !app/src/main/assets/linuxfs/i386/libfakeinput.so
+            !app/src/main/assets/linuxfs/i386/libfaultreport.so
+            !app/src/main/assets/linuxfs/libblaudit.so
+            !app/src/main/assets/linuxfs/libblfastpath.so
+            !app/src/main/assets/linuxfs/libblsession.so
+            !app/src/main/assets/linuxfs/libfakeinput.so
+            !app/src/main/assets/linuxfs/libssbs.so
+            !app/src/main/assets/linuxfs/usr/local/bin/droiddeck-clipboard
+            !app/src/main/assets/linuxfs/x86_64/libblsession.so
+            !app/src/main/assets/linuxfs/x86_64/libfakeinput.so
+            !app/src/main/assets/linuxfs/x86_64/libfaultreport.so
+            !app/src/main/assets/linuxfs/x86_64/libvulkan-thunk.so
+            !app/src/main/assets/linuxfs/x86_64/libwebkitinput.so
+          key: runtime-v9-${{ steps.plan.outputs.runtime }}
+      - name: Cache PulseAudio 13.0 source
+        id: pa-src
+        uses: actions/cache@v4
+        with:
+          path: pa13
+          key: pulseaudio-src-${{ steps.plan.outputs.pulseaudio-source }}
+      - name: Cache proot
+        id: proot
+        uses: actions/cache@v4
+        with:
+          path: |
+            app/src/main/jniLibs/arm64-v8a/libproot.so
+            app/src/main/jniLibs/arm64-v8a/libproot-loader.so
+          key: proot-v2-${{ steps.plan.outputs.proot }}
+      - name: Cache GOG Galaxy companion
+        id: comet
+        uses: actions/cache@v4
+        with:
+          path: app/src/main/assets/linuxfs/usr/local/lib/droiddeck-comet
+          key: comet-v2-${{ steps.plan.outputs.comet }}
+      - name: Restore verified preload snapshots
+        id: component-preloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMPONENT_TRUSTED_BASE: ${{ github.sha }}
+        run: python3 tools/components/prepare.py preload-snapshot || true
+      - name: Prepare required Linux build tools once
+        env:
+          COMPONENTS_TO_BUILD: >-
+            ${{ steps.preloads.outputs.cache-hit != 'true' && 'runtime' || '' }}
+            ${{ steps.component-preloads.outputs.arm64 != 'true' && 'arm64-preloads' || '' }}
+            ${{ steps.comet.outputs.cache-hit != 'true' && 'comet' || '' }}
+            vkbridge
+        run: python3 tools/components/prepare.py tools
+      - name: Build changed ARM64 preloads
+        if: steps.component-preloads.outputs.arm64 != 'true'
+        run: python3 tools/components/prepare.py arm64-preloads
+      - name: Prepare remaining Linux runtime assets
+        if: steps.preloads.outputs.cache-hit != 'true'
+        run: python3 tools/components/prepare.py runtime
+      - name: Build the Mali bridge's Linux side
+        run: python3 tools/components/prepare.py vkbridge
+      - name: Fetch the Debian image the preloads build in
+        if: steps.component-preloads.outputs.x86 != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/components/prepare.py debian-image
+      - name: Build the x86 preloads FEX guests load (glibc 2.31)
+        if: steps.component-preloads.outputs.x86 != 'true'
+        run: python3 tools/components/prepare.py x86-preloads
+      - name: Bundle the droiddeck-esync packs
+        run: python3 tools/components/prepare.py esync
+      - name: Fetch PulseAudio 13.0 source
+        if: steps.pa-src.outputs.cache-hit != 'true'
+        run: python3 tools/components/prepare.py pulseaudio-source
+      - name: Fetch DirectAudio (tools/directaudio/release.env)
+        run: python3 tools/components/prepare.py directaudio
+      - name: Build the AAudio sink into the audio bundle
+        run: python3 tools/components/prepare.py audio
+      - name: Build proot
+        if: steps.proot.outputs.cache-hit != 'true'
+        run: python3 tools/components/prepare.py proot
+      - name: Build the non-Adreno additions (Venus GL probe, Xclipse layer)
+        run: |
+          set -euo pipefail
+          bash tools/ci/install-ubuntu-packages.sh gcc-aarch64-linux-gnu libvulkan-dev
+          D=app/src/main/assets/linuxfs
+          mkdir -p "$D/usr/local/bin" "$D/usr/local/lib/droiddeck-xclipse"
+          aarch64-linux-gnu-gcc -shared -fPIC -O2 -Wall -Wextra -Wno-unused-parameter -fvisibility=hidden -pthread \
+            -o "$D/usr/local/lib/droiddeck-xclipse/libVkLayer_droiddeck_xclipse.so" tools/linuxfs/xclipse-layer/xclipse_layer.c -ldl
+          aarch64-linux-gnu-strip --strip-unneeded "$D/usr/local/lib/droiddeck-xclipse/libVkLayer_droiddeck_xclipse.so"
+          install -m644 tools/linuxfs/xclipse-layer/VkLayer_droiddeck_xclipse.json "$D/usr/local/lib/droiddeck-xclipse/"
+          aarch64-linux-gnu-gcc -O2 -Wall -o "$D/usr/local/bin/droiddeck-glprobe" tools/venus/glprobe.c -ldl
+          aarch64-linux-gnu-strip --strip-unneeded "$D/usr/local/bin/droiddeck-glprobe"
+      - name: Check the preloads
+        run: |
+          set -euo pipefail
+          bash tools/linuxfs/check-preloads.sh app/src/main/assets/linuxfs
+          D=app/src/main/assets/linuxfs
+          VKB="$D/usr/local/lib/vkbridge/libvulkan_droidbridge.so"
+          test -f "$VKB" && test -f "$D/usr/local/share/vkbridge/droidbridge_icd.json" && test -f "$D/usr/local/bin/droiddeck-vkbridge-smoke"
+      - name: Build GOG Galaxy companion
+        if: steps.comet.outputs.cache-hit != 'true'
+        run: python3 tools/components/prepare.py comet
+      - name: Build the DiRT 3 / DiRT Showdown ws2_32 stand-in
+        run: python3 tools/components/prepare.py dirt-ws2
+      - name: Prepare graphics driver variants (Mali-only skips Turnip)
+        run: python3 tools/quest/build-driver.py "$ANDROID_HOME/ndk/$NDK_VERSION"
+      - name: Record and pack prepared components
+        run: python3 tools/components/prepare.py pack
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prepared-components
+          path: app/build/prepared-components.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
   build:
     name: Build MaliDeck APK
+    needs: [source, components, xbox]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          sparse-checkout: |
+            /*
+            !/docs/releases/media/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
           submodules: recursive
+
+      - name: Resolve the pinned Android NDK
+        run: bash tools/ci/resolve-ndk.sh
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -27,38 +240,129 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Install Android NDK and accept licenses
-        run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.3.13750724" "platforms;android-34" "build-tools;34.0.0"
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
 
       - name: Set up Rust
+        id: rust
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
 
+      - name: Cache cargo registry and store engines
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cargo/bin/cargo-ndk
+            app/src/main/rust/stores/target
+          key: stores-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.NDK_VERSION }}-${{ hashFiles('app/src/main/rust/stores/Cargo.lock') }}-${{ hashFiles('app/src/main/rust/stores/src/**', 'app/src/main/rust/stores/Cargo.toml', 'app/src/main/rust/stores/build.rs', 'app/build.gradle') }}
+
       - name: Install cargo-ndk
-        run: cargo install cargo-ndk
+        run: command -v cargo-ndk >/dev/null || cargo install cargo-ndk --locked
 
-      - name: Prepare preloads and runtime inputs
-        run: |
-          mkdir -p app/build/packs
-          # Create placeholder archives for add-on packs if not built in CI
-          for p in proot directaudio tracking xbox comet butler powervr; do
-            touch "app/build/packs/${p}.tar.zst"
-          done
-          mkdir -p app/build/prepared-assets
-
-      - name: Build Release APK
+      - uses: actions/download-artifact@v4
+        with:
+          name: prepared-components
+          path: app/build
+      - name: Verify and unpack prepared components
         env:
-          DROIDDECK_BUILD_LABEL: "MaliDeck v0.7.0-mali-1.0.0"
-        run: ./gradlew assembleRelease --stacktrace
+          SOURCE_TREE: ${{ needs.source.outputs.tree-sha }}
+        run: python3 tools/components/prepare.py unpack --tree "$SOURCE_TREE"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: xbox-arm64
+          path: app/src/main/assets/linuxfs/usr/local/lib/droiddeck-xbox
+
+      - name: Cache checksum-pinned pack inputs
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/droiddeck-pack-inputs
+            ~/.cache/droiddeck-build
+          key: pack-inputs-v2-${{ hashFiles('tools/packs/build.sh', 'tools/packs/fetch-verified.sh', 'tools/packs/tracking/release.env', 'tools/powervr/release.json') }}
+          restore-keys: pack-inputs-v2-
+
+      - name: Build real add-on packs
+        run: |
+          python3 tools/powervr/fetch.py
+          bash tools/packs/build.sh app/build/packs
+
+      - name: Pin and build Syncthing
+        id: syncthing-src
+        run: |
+          set -euo pipefail
+          git submodule update --init --recursive tools/syncthing/syncthing-android
+          echo "commit=$(git -C tools/syncthing/syncthing-android/syncthing/src/github.com/syncthing/syncthing rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Cache Syncthing
+        id: syncthing
+        uses: actions/cache@v4
+        with:
+          path: app/src/main/jniLibs/arm64-v8a/libsyncthingnative.so
+          key: syncthing-${{ env.NDK_VERSION }}-${{ hashFiles('tools/syncthing/build.sh', 'tools/syncthing/syncthing-android/gradle/libs.versions.toml') }}-${{ steps.syncthing-src.outputs.commit }}
+      - uses: actions/setup-go@v5
+        if: steps.syncthing.outputs.cache-hit != 'true'
+        with:
+          go-version: stable
+          cache: false
+      - name: Build Syncthing
+        if: steps.syncthing.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          export NDK="$ANDROID_HOME/ndk/$NDK_VERSION"
+          tools/syncthing/build.sh app/src/main/jniLibs/arm64-v8a
+
+      - name: Fetch the Mali (Venus) component (tools/venus/release.env)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          . tools/venus/release.env
+          gh release download "${VENUS_TAG}" -R "${VENUS_REPO}" -p venus.tzst -O venus.tzst
+          echo "${VENUS_SHA256}  venus.tzst" | sha256sum -c -
+          tar --use-compress-program=unzstd -xf venus.tzst -C app/src/main
+          test -f app/src/main/jniLibs/arm64-v8a/libvirgl_test_server.so
+          test -f app/src/main/assets/venus/libvulkan_virtio.so
+          rm venus.tzst
+
+      - name: Build Release APK and verify assets
+        env:
+          DROIDDECK_BUILD_LABEL: "MaliDeck ${{ env.MALIDECK_TAG }}"
+          MALIDECK_RELEASE_TAG: ${{ env.MALIDECK_TAG }}
+        run: |
+          set -euo pipefail
+          python3 tools/powervr/fetch.py
+          python3 tools/release/runtime_inputs.py record
+          ./gradlew assembleRelease --console=plain -PndkVersion="$NDK_VERSION"
+          python3 tools/release/check_session_assets.py app/build/outputs/apk/release/app-release.apk
+          python3 tools/release/runtime_inputs.py apk app/build/outputs/apk/release/app-release.apk
+          python3 tools/release/check_android_libraries.py app/build/outputs/apk/release/app-release.apk \
+            --readelf "$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+
+      - name: Unit tests
+        env:
+          DROIDDECK_BUILD_LABEL: "MaliDeck ${{ env.MALIDECK_TAG }}"
+          MALIDECK_RELEASE_TAG: ${{ env.MALIDECK_TAG }}
+        run: ./gradlew testReleaseUnitTest --console=plain -PndkVersion="$NDK_VERSION"
 
       - name: Upload Unsigned APK
         uses: actions/upload-artifact@v4
         with:
           name: malideck-unsigned-apk
           path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+
+      - name: Upload Built Add-on Packs
+        uses: actions/upload-artifact@v4
+        with:
+          name: malideck-packs
+          path: app/build/packs/*.tar.zst
+          if-no-files-found: error
 
   sign-and-release:
     name: Sign and Publish Release
@@ -74,6 +378,12 @@ jobs:
           name: malideck-unsigned-apk
           path: in
 
+      - name: Download Built Add-on Packs
+        uses: actions/download-artifact@v4
+        with:
+          name: malideck-packs
+          path: out
+
       - name: Sign APK with Keystore
         env:
           RELEASE_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
@@ -84,17 +394,17 @@ jobs:
           export BUILD_TOOLS
           KEYSTORE="$RUNNER_TEMP/release.p12"
           echo "$RELEASE_KEYSTORE_B64" | base64 -d > "$KEYSTORE"
-          
-          mkdir -p out
+
           in_apk=(in/*.apk)
-          out_apk="out/MaliDeck-v0.7.0-mali-1.0.0.apk"
-          
+          out_apk="out/MaliDeck-${MALIDECK_TAG}.apk"
+
           "$BUILD_TOOLS/zipalign" -p -f 4 "${in_apk[0]}" "$RUNNER_TEMP/aligned.apk"
           "$BUILD_TOOLS/apksigner" sign \
             --ks "$KEYSTORE" --ks-type PKCS12 --ks-pass "pass:$RELEASE_STORE_PASSWORD" \
             --ks-key-alias droiddeck --key-pass "pass:$RELEASE_STORE_PASSWORD" \
             --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
             --out "$out_apk" "$RUNNER_TEMP/aligned.apk"
+          rm -f "$KEYSTORE"
 
       - name: Package Mali Driver Kit (PanVK v0.2.0)
         run: |
@@ -103,7 +413,7 @@ jobs:
           curl -fsSL -o kit_build/libpanvk_backend.so \
             https://github.com/zenithblue-oss/panvk-kbase-android/releases/download/panvk-kbase-v26.3.1/libvulkan_panfrost-glibc-aarch64.so
           echo "063bcf0cacd6605458f01530e7fc4f4de43cda7d7a995d9518e1a6e38f5d0db6  kit_build/libpanvk_backend.so" | sha256sum -c -
-          
+
           curl -fsSL -o beta_kit.zip \
             https://github.com/Dkdndje/MaliDeck/releases/download/Beta/DroidDeck-Mali-CSF-PanVK-kbase-universal.zip
           unzip -p beta_kit.zip libvulkan_droiddeck_mali.so > kit_build/libvulkan_droiddeck_mali.so
@@ -111,7 +421,7 @@ jobs:
           unzip -p beta_kit.zip licenses/LICENSE.adapter > kit_build/licenses/LICENSE.adapter
           unzip -p beta_kit.zip licenses/NOTICE.txt > kit_build/licenses/NOTICE.txt
           cp kit_build/licenses/NOTICE.txt kit_build/NOTICE.txt
-          
+
           cat << 'META' > kit_build/meta.json
           {
             "schemaVersion": 1,
@@ -132,7 +442,7 @@ jobs:
             "adapterSha256": "250e2663e904ad7ef87095660cb1bb656a63a09f0e77298044824c5b0fb23b83"
           }
           META
-          
+
           python3 - << 'PY'
           import zipfile, os
           with zipfile.ZipFile("out/MaliDeck-PanVK-Universal-v0.2.0.zip", "w", zipfile.ZIP_DEFLATED) as z:
@@ -142,8 +452,8 @@ jobs:
                       rel = os.path.relpath(full, "kit_build")
                       z.write(full, rel)
           PY
-          
-          ( cd out && sha256sum MaliDeck-v0.7.0-mali-1.0.0.apk MaliDeck-PanVK-Universal-v0.2.0.zip > SHA256SUMS.txt )
+
+          ( cd out && sha256sum "MaliDeck-${MALIDECK_TAG}.apk" MaliDeck-PanVK-Universal-v0.2.0.zip *.tar.zst > SHA256SUMS.txt )
           cat out/SHA256SUMS.txt
 
       - name: Create GitHub Release
@@ -152,28 +462,21 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          TAG="v0.7.0-mali-1.0.0"
-          TITLE="MaliDeck v0.7.0-mali-1.0.0 (ARM Mali Optimized)"
+          TAG="${MALIDECK_TAG}"
+          TITLE="MaliDeck ${MALIDECK_TAG} (ARM Mali Optimized)"
           cat << 'BODY' > release_notes.md
-          # MaliDeck v0.7.0-mali-1.0.0
+          # MaliDeck v0.7.0-mali-1.0.1
 
-          Based on DroidDeck 0.7.0 (GPL-3.0) — fully optimized for ARM Mali GPUs.
+          Based on DroidDeck 0.7.0 (GPL-3.0) — full component build for ARM Mali GPUs.
 
           ### Highlights
-          - **Rebase on DroidDeck 0.7.0:** Upgraded from 0.6.0. Includes memory compression for idle background games, session bus fix for Steam, input latency improvements, and updated controller handling.
+          - **Fixed `RUNTIME_INSTALL_FAILED`:** Built and bundled real core bootstrap add-on packs (`proot`, `directaudio`) directly into the APK and published all 7 add-on packs (`proot`, `directaudio`, `tracking`, `xbox`, `comet`, `butler`, `powervr`) alongside full compiled Linux helpers (`gamescope`, `uruntime`, `mangoapp`, `libfakeinput`, `libblsession`, `vkbridge`, `venus`, `xbox`, `comet`, `esync`, `audio`).
+          - **Rebase on DroidDeck 0.7.0:** Memory compression for idle background games, Steam session bus fix, input latency improvements, and MaliBridge/Venus support.
           - **Driver Package v0.2.0 (`MaliDeck-PanVK-Universal-v0.2.0.zip`):** Bundles PanVK-kbase v26.3.1 (Mesa 26.3.0-devel build 122i, Vulkan 1.4.363) with the universal Mali ICD adapter supporting Mali CSF (v10–v14) & JM (v6/v7/v9).
-          - **Lean Mali-Exclusive Build:** Stripped all Qualcomm Adreno / Turnip assets.
-          - **Mali Gaming Performance Profile:**
-            - `PAN_MESA_DEBUG=sink_sync`
-            - `MESA_DISK_CACHE_SINGLE_FILE=1`
-            - `MESA_SHADER_CACHE_MAX_SIZE=2G`
-            - `DXVK_STATE_CACHE=1`
-            - `DXVK_ASYNC=1`
-            - `vblank_mode=0`
-          - **Adaptive Performance Engine & Diagnostics:** Dynamic governor scaling, thermal throttling detection, frame generation safety checks, and one-tap GPU diagnostics.
+          - **Lean Mali-Exclusive Build:** Stripped Qualcomm Adreno / Turnip assets.
 
           See [SOURCE.md](https://github.com/Dkdndje/MaliDeck/blob/main/SOURCE.md) and [CREDITS.md](https://github.com/Dkdndje/MaliDeck/blob/main/CREDITS.md) for provenance and upstream attribution.
           BODY
-          
-          gh release create "$TAG" out/MaliDeck-v0.7.0-mali-1.0.0.apk out/MaliDeck-PanVK-Universal-v0.2.0.zip out/SHA256SUMS.txt \
+
+          gh release create "$TAG" out/"MaliDeck-${MALIDECK_TAG}.apk" out/MaliDeck-PanVK-Universal-v0.2.0.zip out/*.tar.zst out/SHA256SUMS.txt \
             --title "$TITLE" --notes-file release_notes.md --target "${{ github.sha }}"
