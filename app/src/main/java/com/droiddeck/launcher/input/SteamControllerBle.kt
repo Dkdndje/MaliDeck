@@ -100,14 +100,23 @@ class SteamControllerBle(private val context: Context, router: InputRouter? = nu
         if (device == null) {
             if (!reportedNone) {
                 reportedNone = true
-                Log.i(TAG, "no paired Steam Controller (Bluetooth ${if (adapter?.isEnabled == true) "on" else "off"}; paired: " +
-                    (bonded?.joinToString { "\"${it.name}\" type ${it.type}" } ?: "unreadable") + "); looking again every ${RETRY_MS / 1000} s")
+                val btOn = runCatching { adapter?.isEnabled == true }.getOrDefault(false)
+                val paired = runCatching {
+                    bonded?.joinToString { "\"${it.name}\" type ${it.type}" } ?: "unreadable"
+                }.getOrDefault("unreadable")
+                Log.i(TAG, "no paired Steam Controller (Bluetooth ${if (btOn) "on" else "off"}; paired: $paired); looking again every ${RETRY_MS / 1000} s")
             }
             handler.postDelayed(::connect, RETRY_MS)
             return
         }
-        Log.i(TAG, "connecting to \"${device.name}\"")
-        gatt = device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE, BluetoothDevice.PHY_LE_1M_MASK, handler)
+        runCatching {
+            Log.i(TAG, "connecting to \"${device.name}\"")
+            gatt = device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE, BluetoothDevice.PHY_LE_1M_MASK, handler)
+        }.onFailure {
+            Log.w(TAG, "connectGatt failed", it)
+            gatt = null
+            handler.postDelayed(::connect, RETRY_MS)
+        }
     }
 
     private fun disconnect(why: String) {
@@ -129,8 +138,10 @@ class SteamControllerBle(private val context: Context, router: InputRouter? = nu
                 }
             }
         }
-        g.disconnect()
-        g.close()
+        runCatching {
+            g.disconnect()
+            g.close()
+        }.onFailure { Log.w(TAG, "gatt close failed", it) }
         Log.i(TAG, "disconnected: $why")
         listener?.invoke()
     }

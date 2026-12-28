@@ -18,9 +18,9 @@ object AppUiPrefs {
 
     fun orientation(context: Context): Int =
         context.getSharedPreferences("app-ui", Context.MODE_PRIVATE)
-            .getInt("orientation", ActivityInfo.SCREEN_ORIENTATION_USER)
+            .getInt("orientation", ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
             .takeIf { value -> orientationOptions.any { it.first == value } }
-            ?: ActivityInfo.SCREEN_ORIENTATION_USER
+            ?: ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
 
     fun setOrientation(context: Context, value: Int) {
         require(orientationOptions.any { it.first == value })

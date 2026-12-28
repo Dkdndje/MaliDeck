@@ -133,7 +133,7 @@
         <activity
             android:name=".FrontEndActivity"
             android:exported="true"
-            android:screenOrientation="user"
+            android:screenOrientation="sensorLandscape"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|keyboard|keyboardHidden|navigation">
             <layout android:defaultWidth="1024dp" android:defaultHeight="640dp" />
             <intent-filter>
@@ -186,7 +186,7 @@
             android:excludeFromRecents="true"
             android:noHistory="true"
             android:taskAffinity="${applicationId}.home"
-            android:screenOrientation="user"
+            android:screenOrientation="sensorLandscape"
             android:theme="@android:style/Theme.Translucent.NoTitleBar">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

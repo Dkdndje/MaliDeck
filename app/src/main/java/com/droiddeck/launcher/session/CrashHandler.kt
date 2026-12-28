@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.session
 
 import android.content.Context
+import android.os.Environment
 import android.util.Log
 import java.io.File
 import java.io.PrintWriter
@@ -14,15 +15,20 @@ object CrashHandler {
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             try {
                 Log.e(TAG, "uncaught on ${thread.name}", error)
+                val trace = StringWriter().also { error.printStackTrace(PrintWriter(it)) }.toString()
+                val report = "${java.time.Instant.now()} thread=${thread.name}\n\n$trace"
+                runCatching { context.getExternalFilesDir(null)?.let { File(it, "last-crash.txt").writeText(report) } }
+                runCatching {
+                    val sdcardLogDir = File(Environment.getExternalStorageDirectory(), "malideck log")
+                    if (sdcardLogDir.isDirectory || sdcardLogDir.mkdirs()) {
+                        File(sdcardLogDir, "last-crash.txt").writeText(report)
+                    }
+                }
                 if (QuestExperimental.isSupported()) runCatching {
-                    File(context.filesDir, "quest-last-crash.txt").writeText(
-                        "${java.time.Instant.now()} thread=${thread.name}\n" +
-                            StringWriter().also { error.printStackTrace(PrintWriter(it)) }.toString()
-                    )
+                    File(context.filesDir, "quest-last-crash.txt").writeText(report)
                 }
                 val dir = SessionPaths.current()
                 if (dir != null && dir.isDirectory) {
-                    val trace = StringWriter().also { error.printStackTrace(PrintWriter(it)) }.toString()
                     File(dir, "crash-app.txt").writeText(
                         "The app itself crashed on thread \"${thread.name}\":\n\n$trace"
                     )

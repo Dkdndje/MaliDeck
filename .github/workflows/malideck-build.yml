@@ -17,7 +17,7 @@ permissions:
   actions: read
 
 env:
-  MALIDECK_TAG: v0.7.0-mali-1.0.1
+  MALIDECK_TAG: v0.7.0-mali-1.0.2
 
 jobs:
   source:

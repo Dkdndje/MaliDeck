@@ -41,7 +41,7 @@ class OrientationTest {
     }
 
     @Test fun launcherFollowsDeviceRotationAndPortraitDoesNotChangeSessions() {
-        assertEquals(ActivityInfo.SCREEN_ORIENTATION_USER, AppUiPrefs.orientation(context))
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, AppUiPrefs.orientation(context))
         for ((value, _) in AppUiPrefs.orientationOptions) {
             AppUiPrefs.setOrientation(context, value)
             assertEquals(value, AppUiPrefs.orientation(context))
@@ -82,7 +82,7 @@ class OrientationTest {
 
     @Test fun invalidLauncherOrientationFallsBackAndInvalidChoicePreservesPreference() {
         context.getSharedPreferences("app-ui", Context.MODE_PRIVATE).edit().putInt("orientation", 999).commit()
-        assertEquals(ActivityInfo.SCREEN_ORIENTATION_USER, AppUiPrefs.orientation(context))
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, AppUiPrefs.orientation(context))
         AppUiPrefs.setOrientation(context, ActivityInfo.SCREEN_ORIENTATION_PORTRAIT)
         assertThrows(IllegalArgumentException::class.java) { AppUiPrefs.setOrientation(context, 999) }
         assertEquals(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, AppUiPrefs.orientation(context))
