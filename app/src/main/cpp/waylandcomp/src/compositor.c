@@ -885,6 +885,8 @@ static void take_dmabuf(struct surface *s, struct dmabuf_buffer *b, struct wl_re
             WLOGE("dmabuf import failed (%dx%d fmt=0x%08x mod=0x%llx)", b->width, b->height,
                   b->format, (unsigned long long)b->modifier);
         }
+    } else if (b->img && vkp_image_is_mmap(b->img) && b->n_planes >= 1) {
+        vkp_image_refresh_dmabuf_mmap(b->img, b->fd[0], b->width, b->height, b->stride[0], b->offset[0]);
     }
     if (s->shm_img) { vkp_image_destroy(s->shm_img); s->shm_img = NULL; }
     if (s->announced_vulkan && s->buf_w && s->buf_h &&

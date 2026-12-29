@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/system_properties.h>
 #include <unistd.h>
 #include <errno.h>
@@ -45,6 +46,7 @@ struct vkp_image {
 
 static ANativeWindow *g_window;
 static int g_ahb_import;
+static int g_drm_mod_ext;
 static char *g_driver_path, *g_library_name, *g_native_lib_dir;
 static int g_dev_state;
 static void device_lost(const char *where);
@@ -600,8 +602,13 @@ static int dev_init(void) {
         if (len) droiddeck_log("gpu", "  %s", names);
     }
     for (unsigned i = 0; i < 4; i++) {
-        if (has_ext(exts, ne, import_exts[i])) dev_exts[n_dev_exts++] = import_exts[i];
-        else LOGE("present: driver MISSING %s (dmabuf import will fail)", import_exts[i]);
+        if (has_ext(exts, ne, import_exts[i])) {
+            dev_exts[n_dev_exts++] = import_exts[i];
+            if (i == 2) g_drm_mod_ext = 1;
+        } else {
+            LOGE("present: driver MISSING %s (dmabuf import will %s)", import_exts[i],
+                 i == 2 ? "use linear/mmap fallback" : "fail");
+        }
     }
     int want_hdr_md = 0;
     if (droiddeck_color_requested()) {
@@ -1156,17 +1163,41 @@ fail:
     return NULL;
 }
 
+static struct vkp_image *vkp_image_create_shm_fmt(int w, int h, VkFormat fmt);
+
+static int upload_fd_mmap(struct vkp_image *img, int fd, int w, int h, uint32_t stride, uint32_t offset) {
+    if (!img || fd < 0 || w <= 0 || h <= 0 || stride == 0) return -1;
+    size_t len = (size_t)offset + (size_t)stride * (size_t)h;
+    void *p = mmap(NULL, len, PROT_READ, MAP_SHARED, fd, 0);
+    if (p == MAP_FAILED) return -1;
+    vkp_image_upload_shm(img, (const uint8_t *)p + offset, (int)stride);
+    munmap(p, len);
+    return 0;
+}
+
+int vkp_image_is_mmap(const struct vkp_image *img) {
+    return img && img->map != NULL && !img->dmabuf;
+}
+
+void vkp_image_refresh_dmabuf_mmap(struct vkp_image *img, int fd, int w, int h, uint32_t stride, uint32_t offset) {
+    if (!vkp_image_is_mmap(img) || img->w != w || img->h != h) return;
+    upload_fd_mmap(img, fd, w, h, stride, offset);
+}
+
 struct vkp_image *vkp_image_import_dmabuf(int fd, uint32_t drm_format, uint64_t modifier, int w, int h,
                                           uint32_t stride, uint32_t offset, int as_blit_dst) {
-    if (modifier == MOD_INVALID || w <= 0 || h <= 0) return NULL;
+    if (fd < 0 || w <= 0 || h <= 0) return NULL;
     if (dev_init() != 0) return NULL;
+    const int use_mod_ext = g_drm_mod_ext && modifier != MOD_INVALID;
+    if (!use_mod_ext && (as_blit_dst || (modifier != VKP_MOD_LINEAR && modifier != MOD_INVALID)))
+        return NULL;
 
     struct vkp_image *img = calloc(1, sizeof(*img));
     if (!img) return NULL;
     img->w = w; img->h = h; img->dmabuf = 1; img->blit_dst = as_blit_dst ? 1 : 0;
     img->fmt = drm_to_vk(drm_format);
     const VkImageUsageFlags sampled_usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
-    img->sampled = !as_blit_dst && g_vk.GetPhysicalDeviceImageFormatProperties2 &&
+    img->sampled = !as_blit_dst && use_mod_ext && g_vk.GetPhysicalDeviceImageFormatProperties2 &&
                    modifier_importable(img->fmt, modifier, sampled_usage);
     /* Each new format/modifier/size a client hands over, once, for the graphics report: a colour
      * or swizzle mismatch on a non-Adreno driver shows up as the pair it arrived as. */
@@ -1188,29 +1219,42 @@ struct vkp_image *vkp_image_import_dmabuf(int fd, uint32_t drm_format, uint64_t 
     /* Venus reports a row pitch of 0 for gamescope's 1x1 root buffer, and a zero pitch fails
      * vkCreateImage, which left the whole window unshown (David Cimo). One packed, 64-byte aligned
      * row is what a linear buffer that small holds. */
-    if (stride == 0 && modifier == 0) stride = ((uint32_t)w * 4 + 63) & ~63u;
+    if (stride == 0 && (modifier == 0 || modifier == MOD_INVALID)) stride = ((uint32_t)w * 4 + 63) & ~63u;
     VkSubresourceLayout plane = {.offset = offset, .rowPitch = stride};
     VkImageDrmFormatModifierExplicitCreateInfoEXT modInfo = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_EXPLICIT_CREATE_INFO_EXT,
         .drmFormatModifier = modifier, .drmFormatModifierPlaneCount = 1, .pPlaneLayouts = &plane};
     VkExternalMemoryImageCreateInfo extImg = {
-        .sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO, .pNext = &modInfo,
+        .sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO, .pNext = use_mod_ext ? &modInfo : NULL,
         .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT};
     VkImageCreateInfo ici = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .pNext = &extImg,
         .imageType = VK_IMAGE_TYPE_2D, .format = img->fmt, .extent = {w, h, 1},
         .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT,
-        .tiling = VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT,
+        .tiling = use_mod_ext ? VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT : VK_IMAGE_TILING_LINEAR,
         .usage = as_blit_dst ? VK_IMAGE_USAGE_TRANSFER_DST_BIT
                  : img->sampled ? sampled_usage : VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
         .sharingMode = VK_SHARING_MODE_EXCLUSIVE, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED};
     VkResult cr = g_vk.CreateImage(g_dev, &ici, NULL, &img->image);
     if (cr != VK_SUCCESS) {
+        free(img);
+        if (!as_blit_dst && stride > 0) {
+            struct vkp_image *shm = vkp_image_create_shm_fmt(w, h, drm_to_vk(drm_format));
+            if (shm && upload_fd_mmap(shm, fd, w, h, stride, offset) == 0) {
+                static int mmap_logged;
+                if (!mmap_logged) {
+                    mmap_logged = 1;
+                    droiddeck_log("gpu", "dmabuf: using mmap upload fallback for %dx%d %s", w, h, vkp_modifier_name(modifier));
+                }
+                return shm;
+            }
+            vkp_image_destroy(shm);
+        }
         LOGE("%s: vkCreateImage(%s, %dx%d, pitch %u, offset %u) -> %s%s", as_blit_dst ? "layer" : "dmabuf",
              vkp_modifier_name(modifier), w, h, stride, offset, vk_result_name(cr),
              (!as_blit_dst && modifier == VKP_MOD_QCOM_COMPRESSED)
                  ? ": the game's UBWC layout was refused; DROIDDECK_WAYLAND_UBWC=0 forces linear buffers" : "");
-        free(img); return NULL;
+        return NULL;
     }
 
     int dupfd = dup(fd);
@@ -1227,9 +1271,15 @@ struct vkp_image *vkp_image_import_dmabuf(int fd, uint32_t drm_format, uint64_t 
     int idx = -1;
     for (int i = 0; i < 32; i++) if (bits & (1u << i)) { idx = i; break; }
     if (idx < 0) {
+        g_vk.DestroyImage(g_dev, img->image, NULL); close(dupfd); free(img);
+        if (!as_blit_dst && stride > 0) {
+            struct vkp_image *shm = vkp_image_create_shm_fmt(w, h, drm_to_vk(drm_format));
+            if (shm && upload_fd_mmap(shm, fd, w, h, stride, offset) == 0) return shm;
+            vkp_image_destroy(shm);
+        }
         LOGE("%s: no memory type can import the %s dma-buf (image types %#x, fd types %#x)",
              as_blit_dst ? "layer" : "dmabuf", vkp_modifier_name(modifier), req.memoryTypeBits, allowed);
-        g_vk.DestroyImage(g_dev, img->image, NULL); close(dupfd); free(img); return NULL;
+        return NULL;
     }
 
     VkImportMemoryFdInfoKHR imp = {.sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR,
@@ -1241,17 +1291,29 @@ struct vkp_image *vkp_image_import_dmabuf(int fd, uint32_t drm_format, uint64_t 
                                 .allocationSize = req.size, .memoryTypeIndex = (uint32_t)idx};
     VkResult mr = g_vk.AllocateMemory(g_dev, &mai, NULL, &img->mem);
     if (mr != VK_SUCCESS) {
+        g_vk.DestroyImage(g_dev, img->image, NULL); close(dupfd); free(img);
+        if (!as_blit_dst && stride > 0) {
+            struct vkp_image *shm = vkp_image_create_shm_fmt(w, h, drm_to_vk(drm_format));
+            if (shm && upload_fd_mmap(shm, fd, w, h, stride, offset) == 0) return shm;
+            vkp_image_destroy(shm);
+        }
         LOGE("%s: importing the %s dma-buf (%dx%d, pitch %u, offset %u, %llu bytes, memory type %d of image types "
              "%#x & fd types %#x) -> %s", as_blit_dst ? "layer" : "dmabuf", vkp_modifier_name(modifier), w, h,
              stride, offset, (unsigned long long)req.size, idx, req.memoryTypeBits, allowed, vk_result_name(mr));
-        g_vk.DestroyImage(g_dev, img->image, NULL); close(dupfd); free(img); return NULL;
+        return NULL;
     }
     VkResult br = g_vk.BindImageMemory(g_dev, img->image, img->mem, 0);
     if (br != VK_SUCCESS) {
+        g_vk.FreeMemory(g_dev, img->mem, NULL); g_vk.DestroyImage(g_dev, img->image, NULL);
+        free(img);
+        if (!as_blit_dst && stride > 0) {
+            struct vkp_image *shm = vkp_image_create_shm_fmt(w, h, drm_to_vk(drm_format));
+            if (shm && upload_fd_mmap(shm, fd, w, h, stride, offset) == 0) return shm;
+            vkp_image_destroy(shm);
+        }
         LOGE("%s: vkBindImageMemory(%s dma-buf) -> %s", as_blit_dst ? "layer" : "dmabuf",
              vkp_modifier_name(modifier), vk_result_name(br));
-        g_vk.FreeMemory(g_dev, img->mem, NULL); g_vk.DestroyImage(g_dev, img->image, NULL);
-        free(img); return NULL;
+        return NULL;
     }
     return img;
 }
@@ -1418,13 +1480,13 @@ static int shm_sampled(void) {
     return known == 1;
 }
 
-struct vkp_image *vkp_image_create_shm(int w, int h) {
+static struct vkp_image *vkp_image_create_shm_fmt(int w, int h, VkFormat fmt) {
     if (w <= 0 || h <= 0 || dev_init() != 0) return NULL;
 
     struct vkp_image *img = calloc(1, sizeof(*img));
     if (!img) return NULL;
     img->w = w; img->h = h;
-    img->fmt = VK_FORMAT_B8G8R8A8_UNORM;
+    img->fmt = fmt;
     img->sampled = shm_sampled();
 
     VkImageCreateInfo ici = {
@@ -1456,6 +1518,10 @@ struct vkp_image *vkp_image_create_shm(int w, int h) {
         vkp_image_destroy(img); return NULL;
     }
     return img;
+}
+
+struct vkp_image *vkp_image_create_shm(int w, int h) {
+    return vkp_image_create_shm_fmt(w, h, VK_FORMAT_B8G8R8A8_UNORM);
 }
 
 void vkp_image_upload_shm(struct vkp_image *img, const void *data, int stride) {

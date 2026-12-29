@@ -48,6 +48,8 @@ struct AHardwareBuffer;
 struct vkp_image *vkp_image_from_ahb(struct AHardwareBuffer *ahb);
 void vkp_wait_idle(void);
 void vkp_image_upload_shm(struct vkp_image *img, const void *data, int stride);
+int vkp_image_is_mmap(const struct vkp_image *img);
+void vkp_image_refresh_dmabuf_mmap(struct vkp_image *img, int fd, int w, int h, uint32_t stride, uint32_t offset);
 
 int vkp_image_width(const struct vkp_image *img);
 int vkp_image_height(const struct vkp_image *img);
